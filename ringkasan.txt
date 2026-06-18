@@ -1,0 +1,1418 @@
+=== ./.gitignore ===
+# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
+
+# dependencies
+/node_modules
+/.pnp
+.pnp.*
+.yarn/*
+!.yarn/patches
+!.yarn/plugins
+!.yarn/releases
+!.yarn/versions
+
+# testing
+/coverage
+
+# next.js
+/.next/
+/out/
+
+# production
+/build
+
+# misc
+.DS_Store
+*.pem
+
+# debug
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# env files (can opt-in for committing if needed)
+.env*
+
+# vercel
+.vercel
+
+# typescript
+*.tsbuildinfo
+next-env.d.ts
+
+=== ./app/alternatif/page.tsx ===
+'use client'
+import Card from '@/components/Card'
+import Table from '@/components/Table'
+import { useData } from '@/hooks/useData'
+
+export default function AlternatifPage() {
+  const { alternatif, isLoaded } = useData()
+
+  if (!isLoaded) {
+    return <div className="flex justify-center items-center h-64">Memuat data...</div>
+  }
+
+  const columns = [
+    {
+      key: 'id',
+      label: 'No',
+      render: (_: number) => (
+        <span className="font-mono text-xs text-muted">
+          {String(_).padStart(2, '0')}
+        </span>
+      ),
+    },
+    { key: 'nama', label: 'Negara' },
+    { key: 'rank', label: 'Rank FIFA' },
+    { key: 'gol', label: 'Gol' },
+    { key: 'kebobolan', label: 'Kebobolan' },
+    {
+      key: 'prestasi',
+      label: 'Gelar juara',
+      render: (val: number) => (
+        <span className="inline-flex items-center gap-1">
+          {val > 0 && (
+            <span className="inline-block w-1.5 h-1.5 rounded-full bg-warning" />
+          )}
+          {val}
+        </span>
+      ),
+    },
+  ]
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="heading">Data alternatif</h1>
+        <p className="subheading mt-1">
+          15 negara peserta dengan nilai setiap kriteria.
+        </p>
+      </div>
+
+      <Card title="Daftar negara">
+        <Table columns={columns} data={alternatif} />
+        <p className="text-xs text-muted mt-3">
+          * Data berdasarkan performa historis Piala Dunia dan peringkat FIFA.
+        </p>
+      </Card>
+    </div>
+  )
+}
+=== ./app/api/data/route.ts ===
+import { NextResponse } from 'next/server'
+import { supabaseAdmin } from '@/lib/supabaseAdmin'
+import { kriteriaData as defaultKriteria, alternatifData as defaultAlternatif } from '@/lib/data'
+
+export async function GET() {
+  try {
+    // Ambil kriteria
+    let { data: kriteria, error: errK } = await supabaseAdmin
+      .from('kriteria')
+      .select('*')
+      .order('id')
+    if (errK) throw errK
+
+    // Ambil alternatif
+    let { data: alternatif, error: errA } = await supabaseAdmin
+      .from('alternatif')
+      .select('*')
+      .order('id')
+    if (errA) throw errA
+
+    // Jika data kosong, seed default
+    if (!kriteria || kriteria.length === 0) {
+      console.log('Seeding default kriteria...')
+      const { error: seedK } = await supabaseAdmin.from('kriteria').insert(defaultKriteria)
+      if (seedK) throw seedK
+      
+      console.log('Seeding default alternatif...')
+      const { error: seedA } = await supabaseAdmin.from('alternatif').insert(defaultAlternatif)
+      if (seedA) throw seedA
+
+      // Ambil ulang setelah seed
+      const { data: newKriteria } = await supabaseAdmin.from('kriteria').select('*').order('id')
+      const { data: newAlternatif } = await supabaseAdmin.from('alternatif').select('*').order('id')
+      kriteria = newKriteria
+      alternatif = newAlternatif
+    }
+
+    // Pastikan data tidak null
+    return NextResponse.json({ 
+      kriteria: kriteria || [], 
+      alternatif: alternatif || [] 
+    })
+  } catch (error: any) {
+    console.error('Error in GET /api/data:', error)
+    return NextResponse.json({ error: error.message }, { status: 500 })
+  }
+}
+
+export async function POST(request: Request) {
+  try {
+    const body = await request.json()
+    const { kriteria, alternatif } = body
+
+    if (!kriteria || !alternatif || !Array.isArray(kriteria) || !Array.isArray(alternatif)) {
+      return NextResponse.json({ error: 'Invalid data format' }, { status: 400 })
+    }
+
+    // Hapus semua data lama
+    await supabaseAdmin.from('kriteria').delete().neq('id', 0)
+    await supabaseAdmin.from('alternatif').delete().neq('id', 0)
+
+    // Insert data baru
+    const { error: errK } = await supabaseAdmin.from('kriteria').insert(kriteria)
+    if (errK) throw errK
+    const { error: errA } = await supabaseAdmin.from('alternatif').insert(alternatif)
+    if (errA) throw errA
+
+    return NextResponse.json({ success: true })
+  } catch (error: any) {
+    console.error('Error in POST /api/data:', error)
+    return NextResponse.json({ error: error.message }, { status: 500 })
+  }
+}
+=== ./app/api/reset/route.ts ===
+import { NextResponse } from 'next/server'
+import { supabaseAdmin } from '@/lib/supabaseAdmin'
+import { kriteriaData, alternatifData } from '@/lib/data'
+
+export async function POST() {
+  try {
+    // Hapus semua
+    await supabaseAdmin.from('kriteria').delete().neq('id', 0)
+    await supabaseAdmin.from('alternatif').delete().neq('id', 0)
+
+    // Insert default
+    await supabaseAdmin.from('kriteria').insert(kriteriaData)
+    await supabaseAdmin.from('alternatif').insert(alternatifData)
+
+    return NextResponse.json({ success: true })
+  } catch (error: any) {
+    console.error('Error in POST /api/reset:', error)
+    return NextResponse.json({ error: error.message }, { status: 500 })
+  }
+}
+=== ./app/globals.css ===
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,300;9..40,400;9..40,500;9..40,600&family=DM+Mono:wght@400;500&display=swap');
+@import "tailwindcss";
+
+@theme {
+  /* Dark premium base */
+  --color-bg-base:      #0a0a0a;
+  --color-bg-surface:   #111111;
+  --color-bg-elevated:  #1a1a1a;
+  --color-bg-glass:     rgba(18, 18, 18, 0.75);
+  --color-bg-hover:     rgba(255, 255, 255, 0.03);
+  --color-bg-active:    rgba(212, 175, 55, 0.12);
+
+  /* Border & dividers */
+  --color-border-default: rgba(212, 175, 55, 0.3);
+  --color-border-subtle:  rgba(212, 175, 55, 0.15);
+  --color-border-glow:    rgba(212, 175, 55, 0.6);
+
+  /* Text colors */
+  --color-text-primary:   #ececec;
+  --color-text-secondary: #b0b0b0;
+  --color-text-muted:     #6b6b6b;
+  --color-text-gold:      #D4AF37;
+
+  /* Accents gold */
+  --color-accent:         #D4AF37;
+  --color-accent-subtle:  rgba(212, 175, 55, 0.15);
+  --color-accent-text:    #F5E18A;
+
+  /* Neon accents (professional) */
+  --color-success:        #2DD4BF;
+  --color-success-subtle: rgba(45, 212, 191, 0.12);
+  --color-warning:        #F59E0B;
+  --color-warning-subtle: rgba(245, 158, 11, 0.12);
+  --color-danger:         #E11D48;
+  --color-danger-subtle:  rgba(225, 29, 72, 0.12);
+
+  /* Shadows */
+  --shadow-sm: 0 1px 2px rgba(0,0,0,0.5);
+  --shadow-md: 0 4px 12px rgba(0,0,0,0.4);
+  --shadow-lg: 0 8px 24px rgba(0,0,0,0.5);
+  --shadow-gold: 0 0 8px rgba(212,175,55,0.3);
+
+  /* Typography & radius */
+  --font-sans: 'DM Sans', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'DM Mono', ui-monospace, monospace;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  font-size: 14px;
+  background-color: var(--color-bg-base);
+}
+
+body {
+  font-family: var(--font-sans);
+  background: var(--color-bg-base);
+  color: var(--color-text-primary);
+  line-height: 1.55;
+}
+
+/* Heading dengan gold gradient */
+.heading {
+  font-size: 1.5rem;
+  font-weight: 600;
+  background: linear-gradient(135deg, #ffffff 0%, var(--color-accent) 100%);
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  letter-spacing: -0.02em;
+}
+
+.subheading {
+  font-size: 0.875rem;
+  color: var(--color-text-secondary);
+  border-left: 2px solid var(--color-accent);
+  padding-left: 12px;
+}
+
+/* Glassmorphism */
+.glass-card, .card-shell {
+  background: var(--color-bg-glass);
+  backdrop-filter: blur(12px);
+  border: 0.5px solid var(--color-border-default);
+  border-radius: var(--radius-lg);
+  transition: all 0.2s ease;
+}
+.glass-card:hover, .card-shell:hover {
+  border-color: var(--color-border-glow);
+  box-shadow: var(--shadow-gold);
+}
+
+/* Sidebar */
+.sidebar-panel {
+  background: rgba(8, 8, 12, 0.9);
+  backdrop-filter: blur(16px);
+  border-right: 0.5px solid var(--color-border-default);
+}
+
+/* Scrollbar */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+::-webkit-scrollbar-track {
+  background: var(--color-bg-surface);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--color-accent);
+  border-radius: 10px;
+}
+
+/* Utility */
+.gold-text {
+  color: var(--color-accent);
+}
+.neon-cyan {
+  color: var(--color-success);
+}
+=== ./app/hasil/page.tsx ===
+'use client'
+
+import { useState, useEffect } from 'react'
+import Card from '@/components/Card'
+import Table from '@/components/Table'
+import { useData } from '@/hooks/useData'
+import { hitungSAWDinamis } from '@/lib/saw'
+import { NilaiNormalisasi } from '@/types'
+import { Trophy } from 'lucide-react'
+
+export default function HasilPage() {
+  const { kriteria, alternatif, isLoaded } = useData()
+  const [ranking, setRanking] = useState<NilaiNormalisasi[]>([])
+
+  useEffect(() => {
+    if (isLoaded && kriteria.length && alternatif.length) {
+      setRanking(hitungSAWDinamis(kriteria, alternatif))
+    }
+  }, [isLoaded, kriteria, alternatif])
+
+  if (!isLoaded) {
+    return <div className="flex justify-center items-center h-64">Memuat data...</div>
+  }
+
+  if (ranking.length === 0 && kriteria.length > 0) {
+    return <div className="text-warning p-4 text-center">Tidak dapat menghitung ranking. Pastikan kriteria memiliki nama yang sesuai (rank, gol, kebobolan, prestasi).</div>
+  }
+
+  const terbaik = ranking[0]
+
+  const rankingColumns = [
+    {
+      key: 'peringkat',
+      label: 'Peringkat',
+      render: (_: any, __: any, idx: number) => {
+        const isTop = idx === 0
+        return (
+          <span className={`inline-flex items-center justify-center w-6 h-6 rounded text-xs font-medium ${
+            isTop ? 'bg-warning/20 text-warning border border-warning/40' : 'bg-surface text-muted border border-border'
+          }`}>
+            {idx + 1}
+          </span>
+        )
+      },
+    },
+    { key: 'nama', label: 'Negara' },
+    {
+      key: 'skor',
+      label: 'Skor akhir',
+      render: (v: number) => <span className="font-mono text-sm">{v.toFixed(5)}</span>
+    },
+  ]
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="heading">Hasil & ranking</h1>
+        <p className="subheading mt-1">
+          Peringkat akhir negara terbaik berdasarkan metode SAW.
+        </p>
+      </div>
+
+      {terbaik && (
+        <div className="glass-card flex items-center gap-4 p-5 border-l-4 border-accent">
+          <div className="flex items-center justify-center w-10 h-10 rounded-md bg-accent/20 text-accent">
+            <Trophy size={20} />
+          </div>
+          <div>
+            <p className="text-xs text-muted mb-0.5">Alternatif terbaik</p>
+            <p className="text-xl font-semibold text-white">{terbaik.nama}</p>
+            <p className="text-xs text-secondary font-mono mt-0.5">
+              Skor: {terbaik.skor.toFixed(5)}
+            </p>
+          </div>
+        </div>
+      )}
+
+      <Card title="Ranking lengkap">
+        {ranking.length > 0 ? (
+          <Table columns={rankingColumns} data={ranking} />
+        ) : (
+          <p className="text-muted">Tidak ada data ranking.</p>
+        )}
+      </Card>
+    </div>
+  )
+}
+=== ./app/kriteria/page.tsx ===
+'use client'
+import Card from '@/components/Card'
+import Table from '@/components/Table'
+import { useData } from '@/hooks/useData'
+
+export default function KriteriaPage() {
+  const { kriteria, isLoaded } = useData()
+
+  if (!isLoaded) {
+    return <div className="flex justify-center items-center h-64">Memuat data...</div>
+  }
+
+  const columns = [
+    {
+      key: 'id',
+      label: 'ID',
+      render: (v: number) => <span className="font-mono text-xs text-muted">C{v}</span>
+    },
+    { key: 'nama', label: 'Nama kriteria' },
+    {
+      key: 'bobot',
+      label: 'Bobot',
+      render: (v: number) => <span className="font-mono">{v.toFixed(2)}</span>
+    },
+    {
+      key: 'jenis',
+      label: 'Jenis',
+      render: (v: string) => (
+        <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${v === 'benefit' ? 'bg-success/20 text-success' : 'bg-danger/20 text-danger'}`}>
+          {v === 'benefit' ? 'Benefit' : 'Cost'}
+        </span>
+      )
+    },
+  ]
+
+  const totalBobot = kriteria.reduce((s, k) => s + k.bobot, 0)
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="heading">Data kriteria</h1>
+        <p className="subheading mt-1">Bobot dan jenis kriteria yang digunakan dalam perhitungan SAW.</p>
+      </div>
+      <Card title="Daftar kriteria">
+        <Table columns={columns} data={kriteria} />
+        <div className="mt-4 pt-3 text-xs border-t" style={{ borderColor: 'var(--color-border-subtle)' }}>
+          Total bobot: <span className="font-mono font-semibold text-gold">{totalBobot.toFixed(2)}</span>
+        </div>
+      </Card>
+    </div>
+  )
+}
+=== ./app/layout.tsx ===
+import type { Metadata } from 'next'
+import './globals.css'
+import Sidebar from '@/components/Sidebar'
+
+export const metadata: Metadata = {
+  title: 'SPK Pemilihan Juara Piala Dunia',
+  description: 'Sistem Pendukung Keputusan Metode SAW',
+}
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="id">
+      <body className="antialiased">
+        <div className="flex min-h-screen">
+          <Sidebar />
+          <main className="flex-1 overflow-x-hidden bg-bg-base">
+            <div className="container mx-auto px-4 py-6 md:px-6 md:py-8 lg:px-8 lg:py-10 max-w-7xl">
+              {children}
+            </div>
+          </main>
+        </div>
+      </body>
+    </html>
+  )
+}
+=== ./app/page.tsx ===
+'use client'
+import Card from '@/components/Card'
+import { useData } from '@/hooks/useData'
+import { Trophy, BarChart2, Shield, Star } from 'lucide-react'
+
+function StatCard({ label, value, sub, icon: Icon, accentColor }: any) {
+  return (
+    <div className="glass-card p-5 transition-all duration-200 hover:scale-[1.02] hover:shadow-gold">
+      <div className="flex justify-between items-start">
+        <span className="text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--color-text-muted)' }}>{label}</span>
+        <div className="w-8 h-8 rounded-xl flex items-center justify-center" style={{ background: `${accentColor}20`, border: `0.5px solid ${accentColor}60` }}>
+          <Icon size={16} style={{ color: accentColor }} />
+        </div>
+      </div>
+      <div className="mt-4">
+        <p className="text-3xl font-bold text-white">{value}</p>
+        <p className="text-xs mt-2" style={{ color: 'var(--color-text-muted)' }}>{sub}</p>
+      </div>
+    </div>
+  )
+}
+
+export default function DashboardPage() {
+  const { alternatif, kriteria, isLoaded } = useData()
+
+  if (!isLoaded) {
+    return <div className="flex justify-center items-center h-64">Memuat dashboard...</div>
+  }
+
+  const totalNegara = alternatif.length
+  const totalKriteria = kriteria.length
+  let topPrestasi = null;
+if (alternatif.length > 0) {
+  topPrestasi = alternatif.reduce((max, alt) => (alt.prestasi > max.prestasi ? alt : max), alternatif[0]);
+}
+
+  return (
+    <div className="space-y-8">
+      <div>
+        <h1 className="heading text-3xl md:text-4xl">Dashboard</h1>
+        <p className="subheading mt-2">Sistem pendukung keputusan pemilihan negara terbaik Piala Dunia dengan metode SAW.</p>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <StatCard label="Total negara" value={totalNegara} sub="Alternatif peserta" icon={Trophy} accentColor="#D4AF37" />
+        <StatCard label="Total kriteria" value={totalKriteria} sub="Bobot & jenis" icon={BarChart2} accentColor="#2DD4BF" />
+        <StatCard label="Juara bertahan" value="Argentina" sub="Piala Dunia 2022" icon={Star} accentColor="#F59E0B" />
+        {topPrestasi && (
+  <StatCard 
+    label="Terbanyak gelar" 
+    value={topPrestasi.nama} 
+    sub={`${topPrestasi.prestasi} gelar juara`} 
+    icon={Shield} 
+    accentColor="#E11D48" 
+  />
+)}
+      </div>
+
+      <Card title="Tentang metode SAW">
+        <p className="text-sm md:text-base leading-relaxed">
+          Simple Additive Weighting (SAW) adalah metode penjumlahan terbobot yang melakukan normalisasi matriks keputusan ke skala tertentu untuk mendapatkan nilai preferensi setiap alternatif. Metode ini cocok untuk pemilihan negara terbaik berdasarkan kriteria yang telah ditentukan.
+        </p>
+        <div className="mt-5 p-4 rounded-xl border" style={{ background: 'var(--color-accent-subtle)', borderColor: 'var(--color-border-default)' }}>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-sm">
+            <span>→ Normalisasi matriks keputusan</span>
+            <span>→ Pembobotan setiap kriteria</span>
+            <span>→ Perhitungan skor preferensi</span>
+            <span>→ Ranking alternatif terbaik</span>
+          </div>
+        </div>
+      </Card>
+    </div>
+  )
+}
+=== ./app/perhitungan/page.tsx ===
+'use client'
+import { useState, useEffect } from 'react'
+import Card from '@/components/Card'
+import Table from '@/components/Table'
+import { useData } from '@/hooks/useData'
+import { hitungSAWDinamis } from '@/lib/saw'
+import { NilaiNormalisasi } from '@/types'
+
+export default function PerhitunganPage() {
+  const { kriteria, alternatif, isLoaded, error } = useData()
+  const [hasilNorm, setHasilNorm] = useState<NilaiNormalisasi[]>([])
+
+  useEffect(() => {
+    if (isLoaded && kriteria.length && alternatif.length) {
+      const hasil = hitungSAWDinamis(kriteria, alternatif)
+      setHasilNorm(hasil)
+    }
+  }, [isLoaded, kriteria, alternatif])
+
+  if (error) return <div className="text-danger p-4">Error: {error}</div>
+  if (!isLoaded) return <div className="flex justify-center items-center h-64">Memuat data...</div>
+  if (hasilNorm.length === 0 && kriteria.length > 0) {
+    return <div className="text-warning p-4">Perhitungan SAW tidak dapat dilakukan karena tidak ada kriteria yang cocok dengan data alternatif. Periksa nama kriteria (harus mengandung kata rank, gol, kebobolan, prestasi).</div>
+  }
+
+  // Kolom untuk tabel: Nama negara + setiap kriteria normalisasi + skor
+  const normalisasiColumns = [
+    { key: 'nama', label: 'Negara', render: (v: string) => <span className="font-medium text-white">{v}</span> },
+    ...kriteria.map(k => ({
+      key: `c${k.id}_norm`,
+      label: `C${k.id} (${k.nama.substring(0, 12)})`,
+      render: (v: number) => <span className="font-mono text-sm">{v !== undefined ? v.toFixed(4) : '-'}</span>
+    })),
+    { key: 'skor', label: 'Skor Vi', render: (v: number) => <span className="font-mono text-sm font-semibold text-gold">{v.toFixed(5)}</span> }
+  ]
+
+  // Ganti bagian statsData menjadi:
+const statsData = kriteria.map(k => {
+  const field = (() => {
+    const lower = k.nama.toLowerCase()
+    if (lower.includes('rank')) return 'rank'
+    if (lower.includes('gol')) return 'gol'
+    if (lower.includes('kebobolan')) return 'kebobolan'
+    if (lower.includes('prestasi')) return 'prestasi'
+    return null
+  })()
+  if (!field) return { label: `C${k.id}`, desc: k.nama, type: k.jenis, stat: 'Tidak dikenali' }
+  const values = alternatif.map(a => a[field] as number)
+  const min = Math.min(...values)
+  const max = Math.max(...values)
+  const stat = k.jenis === 'benefit' ? `Max = ${max}` : `Min = ${min}`
+  return { label: `C${k.id}`, desc: k.nama, type: k.jenis, stat }
+})
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="heading">Perhitungan SAW</h1>
+        <p className="subheading mt-1">Proses normalisasi dan perhitungan skor preferensi.</p>
+      </div>
+      <Card title="Step 1 — Nilai referensi per kriteria">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {statsData.map((s) => (
+            <div key={s.label} className="p-3 rounded-md border border-border-subtle bg-white/5">
+              <div className="flex justify-between items-center mb-2">
+                <span className="font-mono text-sm text-accent">{s.label}</span>
+                <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${s.type === 'benefit' ? 'bg-success/20 text-success' : 'bg-danger/20 text-danger'}`}>
+                  {s.type === 'benefit' ? 'Benefit' : 'Cost'}
+                </span>
+              </div>
+              <p className="text-xs text-muted mb-1">{s.desc}</p>
+              <p className="font-mono text-sm text-white">{s.stat}</p>
+            </div>
+          ))}
+        </div>
+      </Card>
+      <Card title="Step 2 — Normalisasi matriks">
+        {hasilNorm.length > 0 ? (
+          <Table columns={normalisasiColumns} data={hasilNorm} />
+        ) : (
+          <p className="text-muted">Tidak ada data normalisasi.</p>
+        )}
+      </Card>
+      <Card title="Step 3 — Rumus skor preferensi">
+        <div className="p-4 rounded-md bg-accent/5 border border-accent/20 font-mono text-sm text-accent">
+          Vi = {kriteria.map(k => `(${k.bobot.toFixed(2)} × C${k.id}<sub>norm</sub>)`).join(' + ')}
+        </div>
+        <p className="text-xs text-muted mt-3">Nilai Vi tertinggi menunjukkan alternatif terbaik.</p>
+      </Card>
+    </div>
+  )
+}
+=== ./app/upload/page.tsx ===
+'use client'
+
+import { useState } from 'react'
+import { useRouter } from 'next/navigation'
+import Card from '@/components/Card'
+import { useData } from '@/hooks/useData'
+import { Kriteria, Alternatif } from '@/types'
+
+export default function UploadPage() {
+  const router = useRouter()
+  const { updateData, resetData } = useData()
+  const [file, setFile] = useState<File | null>(null)
+  const [preview, setPreview] = useState<{ kriteria: Kriteria[]; alternatif: Alternatif[] } | null>(null)
+  const [error, setError] = useState('')
+  const [success, setSuccess] = useState('')
+  const [isUploading, setIsUploading] = useState(false)
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const selected = e.target.files?.[0]
+    if (!selected) return
+    setFile(selected)
+    setError('')
+    setSuccess('')
+    
+    const reader = new FileReader()
+    reader.onload = (ev) => {
+      try {
+        const json = JSON.parse(ev.target?.result as string)
+        if (!json.kriteria || !json.alternatif) {
+          throw new Error('File harus memiliki properti "kriteria" dan "alternatif"')
+        }
+        if (!Array.isArray(json.kriteria) || !Array.isArray(json.alternatif)) {
+          throw new Error('kriteria dan alternatif harus berupa array')
+        }
+        json.kriteria.forEach((k: any) => {
+          if (typeof k.id !== 'number' || typeof k.nama !== 'string' || typeof k.bobot !== 'number' || !['benefit','cost'].includes(k.jenis)) {
+            throw new Error('Format kriteria tidak valid')
+          }
+        })
+        json.alternatif.forEach((a: any) => {
+          if (typeof a.id !== 'number' || typeof a.nama !== 'string' || 
+              typeof a.rank !== 'number' || typeof a.gol !== 'number' || 
+              typeof a.kebobolan !== 'number' || typeof a.prestasi !== 'number') {
+            throw new Error('Format alternatif tidak valid. Harus memiliki rank, gol, kebobolan, prestasi.')
+          }
+        })
+        setPreview(json)
+      } catch (err: any) {
+        setError(err.message)
+        setPreview(null)
+      }
+    }
+    reader.readAsText(selected)
+  }
+
+  const handleUpload = async () => {
+    if (!preview) return
+    setIsUploading(true)
+    try {
+      await updateData(preview.kriteria, preview.alternatif)
+      setSuccess('Data berhasil diupload ke Supabase!')
+      setTimeout(() => router.push('/'), 1500)
+    } catch (err: any) {
+      setError('Gagal menyimpan data: ' + err.message)
+    } finally {
+      setIsUploading(false)
+    }
+  }
+
+  const handleReset = async () => {
+    setIsUploading(true)
+    try {
+      await resetData()
+      setSuccess('Data direset ke default')
+      setFile(null)
+      setPreview(null)
+      setTimeout(() => router.push('/'), 1000)
+    } catch (err: any) {
+      setError('Gagal reset data: ' + err.message)
+    } finally {
+      setIsUploading(false)
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="heading">Upload Data JSON</h1>
+        <p className="subheading mt-1">
+          Unggah file JSON dengan struktur kriteria dan alternatif. Data akan disimpan ke Supabase.
+        </p>
+      </div>
+
+      <Card title="Import Data">
+        <div className="space-y-4">
+          <div>
+            <label className="block text-sm font-medium text-secondary mb-2">
+              File JSON
+            </label>
+            <input
+              type="file"
+              accept=".json"
+              onChange={handleFileChange}
+              className="block w-full text-sm text-muted file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:bg-accent/20 file:text-accent hover:file:bg-accent/30"
+            />
+          </div>
+
+          {error && (
+            <div className="p-3 rounded-md bg-danger/10 text-danger text-sm">
+              {error}
+            </div>
+          )}
+
+          {preview && (
+            <div className="p-4 rounded-md bg-accent/5 border border-accent/20">
+              <h3 className="font-semibold text-accent mb-2">Preview Data</h3>
+              <p className="text-sm">Kriteria: {preview.kriteria.length} item</p>
+              <p className="text-sm">Alternatif: {preview.alternatif.length} negara</p>
+              <pre className="text-xs bg-black/40 p-2 rounded mt-2 overflow-auto max-h-40">
+                {JSON.stringify(preview, null, 2)}
+              </pre>
+            </div>
+          )}
+
+          <div className="flex gap-3">
+            <button
+              onClick={handleUpload}
+              disabled={!preview || isUploading}
+              className="px-4 py-2 rounded-md bg-accent text-black font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {isUploading ? 'Menyimpan...' : 'Simpan Data'}
+            </button>
+            <button
+              onClick={handleReset}
+              disabled={isUploading}
+              className="px-4 py-2 rounded-md border border-border-default text-muted hover:text-white"
+            >
+              Reset ke Default
+            </button>
+          </div>
+
+          {success && (
+            <div className="p-3 rounded-md bg-success/10 text-success text-sm">
+              {success}
+            </div>
+          )}
+
+          <div className="text-xs text-muted mt-4 pt-3 border-t border-border-subtle">
+            <p className="font-mono">Format JSON yang valid:</p>
+            <pre className="bg-black/30 p-2 rounded mt-1 overflow-x-auto">
+{`{
+  "kriteria": [
+    { "id": 1, "nama": "Rank", "bobot": 0.3, "jenis": "cost" },
+    { "id": 2, "nama": "Gol", "bobot": 0.2, "jenis": "benefit" }
+  ],
+  "alternatif": [
+    { "id": 1, "nama": "Brasil", "rank": 1, "gol": 229, "kebobolan": 105, "prestasi": 5 }
+  ]
+}`}
+            </pre>
+            <p className="mt-2">* Setiap alternatif wajib memiliki field: rank, gol, kebobolan, prestasi.</p>
+          </div>
+        </div>
+      </Card>
+    </div>
+  )
+}
+=== ./components/Card.tsx ===
+'use client'
+import React, { ReactNode } from 'react'
+
+interface CardProps {
+  title?: string
+  badge?: string
+  children: ReactNode
+  className?: string
+  style?: React.CSSProperties
+  no3D?: boolean
+}
+
+export default function Card({
+  title,
+  badge,
+  children,
+  className = '',
+  style = {},
+  no3D = false,
+}: CardProps) {
+  return (
+    <div
+      className={`card-shell glass-3d ${!no3D ? 'card-3d' : ''} ${className}`}
+      style={{
+        padding: '28px 32px',
+        borderRadius: 'var(--radius-lg)',
+        transition: 'all 0.3s cubic-bezier(0.2, 0.9, 0.4, 1.1)',
+        ...style,
+      }}
+    >
+      {title && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            paddingBottom: '18px',
+            marginBottom: '20px',
+            borderBottom: '0.5px solid var(--color-border-default)',
+          }}
+        >
+          <h3
+            style={{
+              fontSize: '1.25rem',
+              fontWeight: 600,
+              background: 'linear-gradient(135deg, #fff, var(--color-accent))',
+              backgroundClip: 'text',
+              WebkitBackgroundClip: 'text',
+              color: 'transparent',
+              letterSpacing: '-0.01em',
+              margin: 0,
+            }}
+          >
+            {title}
+          </h3>
+          {badge && (
+            <span
+              style={{
+                fontSize: '0.75rem',
+                fontWeight: 600,
+                padding: '4px 12px',
+                borderRadius: '40px',
+                background: 'var(--color-accent-subtle)',
+                color: 'var(--color-accent)',
+                border: '0.5px solid var(--color-border-default)',
+                backdropFilter: 'blur(4px)',
+              }}
+            >
+              {badge}
+            </span>
+          )}
+        </div>
+      )}
+      <div className="large-text" style={{ color: 'var(--color-text-secondary)' }}>
+        {children}
+      </div>
+    </div>
+  )
+}
+=== ./components/Sidebar.tsx ===
+'use client'
+import Link from 'next/link'
+import { usePathname } from 'next/navigation'
+import { 
+  Trophy, Home, ClipboardList, Flag, Calculator, BarChart3, Upload,
+  Sparkles
+} from 'lucide-react'
+
+const menuItems = [
+  { name: 'Dashboard', path: '/', icon: Home },
+  { name: 'Kriteria', path: '/kriteria', icon: ClipboardList },
+  { name: 'Alternatif', path: '/alternatif', icon: Flag },
+  { name: 'Perhitungan SAW', path: '/perhitungan', icon: Calculator },
+  { name: 'Hasil & Ranking', path: '/hasil', icon: BarChart3 },
+  { name: 'Upload Data', path: '/upload', icon: Upload },
+]
+
+export default function Sidebar() {
+  const pathname = usePathname()
+
+  return (
+    <aside className="sidebar-panel sticky top-0 h-screen flex flex-col w-[280px] flex-shrink-0 z-30 hidden md:flex shadow-2xl">
+      {/* Brand area dengan efek gradien dan glow */}
+      <div className="relative px-6 pt-8 pb-6 border-b border-white/10">
+        <div className="absolute inset-0 bg-gradient-to-br from-accent/5 via-transparent to-transparent pointer-events-none" />
+        <div className="flex items-center gap-3">
+          <div className="relative">
+            <div className="absolute inset-0 bg-accent/30 blur-lg rounded-full" />
+            <div className="relative w-10 h-10 rounded-xl flex items-center justify-center bg-gradient-to-br from-accent to-amber-600 shadow-gold">
+              <Trophy size={20} className="text-black" />
+            </div>
+          </div>
+          <div className="flex flex-col">
+            <span className="font-bold text-lg tracking-tight bg-gradient-to-r from-white via-white to-accent bg-clip-text text-transparent">
+              SPK Piala Dunia
+            </span>
+            <span className="text-[11px] font-mono text-accent/80 tracking-wider">METODE SAW</span>
+          </div>
+        </div>
+        {/* Decorative line */}
+        <div className="absolute bottom-0 left-6 right-6 h-px bg-gradient-to-r from-transparent via-accent/40 to-transparent" />
+      </div>
+
+      {/* Navigation */}
+      <nav className="flex-1 px-4 py-6 space-y-1 overflow-y-auto">
+        <div className="mb-4 px-3">
+          <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-muted/70">Main Menu</p>
+        </div>
+        {menuItems.map(item => {
+          const isActive = pathname === item.path
+          return (
+            <Link
+              key={item.path}
+              href={item.path}
+              className={`
+                group relative flex items-center gap-3 px-3 py-2.5 rounded-xl
+                transition-all duration-300 ease-out
+                ${isActive 
+                  ? 'text-accent bg-accent/10 shadow-md translate-x-1' 
+                  : 'text-secondary hover:text-white hover:bg-white/5 hover:translate-x-1'
+                }
+              `}
+            >
+              {/* Active indicator bar */}
+              {isActive && (
+                <span className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-6 rounded-r-full bg-accent shadow-glow" />
+              )}
+              
+              <item.icon 
+                size={20} 
+                className={`transition-all duration-200 ${isActive ? 'text-accent drop-shadow-glow' : 'text-muted group-hover:text-accent'}`}
+              />
+              
+              <span className={`text-sm font-medium transition-all duration-200 ${isActive ? 'tracking-wide' : ''}`}>
+                {item.name}
+              </span>
+              
+              {/* Hover gloss effect */}
+              {!isActive && (
+                <span className="absolute inset-0 rounded-xl bg-gradient-to-r from-white/0 via-white/5 to-white/0 opacity-0 group-hover:opacity-100 transition-opacity duration-500 pointer-events-none" />
+              )}
+            </Link>
+          )
+        })}
+      </nav>
+
+      {/* Footer dengan info versi & decorative */}
+      <div className="mt-auto p-5 border-t border-white/10">
+        <div className="relative">
+          <div className="flex items-center justify-between text-xs text-muted">
+            <div className="flex items-center gap-2">
+              <Sparkles size={12} className="text-accent" />
+              <span>v2.0 — SAW Engine</span>
+            </div>
+            <span className="font-mono text-[10px] text-accent/60">PREMIUM</span>
+          </div>
+          <div className="mt-3 h-px bg-gradient-to-r from-transparent via-accent/20 to-transparent" />
+          <p className="text-[10px] text-center text-muted/50 mt-3">
+            © 2025 • Sistem Pendukung Keputusan
+          </p>
+        </div>
+      </div>
+    </aside>
+  )
+}
+=== ./components/Table.tsx ===
+'use client'
+import React from 'react'
+
+interface Column {
+  key: string
+  label: string
+  render?: (value: any, row: any, index: number) => React.ReactNode
+}
+
+interface TableProps {
+  columns: Column[]
+  data: any[]
+}
+
+export default function Table({ columns, data }: TableProps) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full border-separate" style={{ borderSpacing: '0 8px' }}>
+        <thead>
+          <tr>
+            {columns.map(col => (
+              <th key={col.key} className="text-left pb-3 text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--color-accent)' }}>
+                {col.label}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {data.map((row, idx) => (
+            <tr
+              key={idx}
+              className="transition-all duration-150 hover:translate-x-1 hover:bg-white/5"
+              style={{ background: 'rgba(255,255,255,0.02)' }}
+            >
+              {columns.map(col => (
+                <td key={col.key} className="py-3 pr-4 text-sm" style={{ color: 'var(--color-text-primary)', borderBottom: '0.5px solid var(--color-border-subtle)' }}>
+                  {col.render ? col.render(row[col.key], row, idx) : row[col.key]}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+=== ./hooks/useData.ts ===
+import { useEffect, useState } from 'react'
+import { Kriteria, Alternatif } from '@/types'
+
+export function useData() {
+  const [kriteria, setKriteria] = useState<Kriteria[]>([])
+  const [alternatif, setAlternatif] = useState<Alternatif[]>([])
+  const [isLoaded, setIsLoaded] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const loadData = async () => {
+    try {
+      const res = await fetch('/api/data')
+      if (!res.ok) {
+        const err = await res.json()
+        throw new Error(err.error || 'Gagal mengambil data')
+      }
+      const json = await res.json()
+      setKriteria(json.kriteria || [])
+      setAlternatif(json.alternatif || [])
+    } catch (err: any) {
+      console.error('Load data error:', err)
+      setError(err.message)
+    } finally {
+      setIsLoaded(true)
+    }
+  }
+
+  const updateData = async (newKriteria: Kriteria[], newAlternatif: Alternatif[]) => {
+    const res = await fetch('/api/data', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kriteria: newKriteria, alternatif: newAlternatif }),
+    })
+    if (!res.ok) {
+      const err = await res.json()
+      throw new Error(err.error || 'Update failed')
+    }
+    await loadData()
+  }
+
+  const resetData = async () => {
+    const res = await fetch('/api/reset', { method: 'POST' })
+    if (!res.ok) {
+      const err = await res.json()
+      throw new Error(err.error || 'Reset failed')
+    }
+    await loadData()
+  }
+
+  useEffect(() => {
+    loadData()
+  }, [])
+
+  return { kriteria, alternatif, updateData, resetData, isLoaded, error }
+}
+=== ./lib/data.ts ===
+import { Kriteria, Alternatif } from '@/types'
+
+export const kriteriaData: Kriteria[] = [
+  { id: 1, nama: 'Rank (Peringkat FIFA)', bobot: 0.3, jenis: 'cost' },
+  { id: 2, nama: 'Gol (Total Gol di Piala Dunia)', bobot: 0.2, jenis: 'benefit' },
+  { id: 3, nama: 'Kebobolan (Total Gol Kemasukan)', bobot: 0.2, jenis: 'cost' },
+  { id: 4, nama: 'Prestasi (Jumlah Gelar Juara Dunia)', bobot: 0.3, jenis: 'benefit' },
+]
+
+export const alternatifData: Alternatif[] = [
+  { id: 1, nama: 'Brasil', rank: 1, gol: 229, kebobolan: 105, prestasi: 5 },
+  { id: 2, nama: 'Jerman', rank: 11, gol: 226, kebobolan: 125, prestasi: 4 },
+  { id: 3, nama: 'Argentina', rank: 2, gol: 144, kebobolan: 93, prestasi: 3 },
+  { id: 4, nama: 'Perancis', rank: 3, gol: 136, kebobolan: 85, prestasi: 2 },
+  { id: 5, nama: 'Italia', rank: 8, gol: 128, kebobolan: 77, prestasi: 4 },
+  { id: 6, nama: 'Spanyol', rank: 10, gol: 108, kebobolan: 74, prestasi: 1 },
+  { id: 7, nama: 'Inggris', rank: 4, gol: 104, kebobolan: 68, prestasi: 1 },
+  { id: 8, nama: 'Belanda', rank: 6, gol: 96, kebobolan: 66, prestasi: 0 },
+  { id: 9, nama: 'Portugal', rank: 9, gol: 61, kebobolan: 41, prestasi: 0 },
+  { id: 10, nama: 'Uruguay', rank: 15, gol: 89, kebobolan: 57, prestasi: 2 },
+  { id: 11, nama: 'Belgia', rank: 5, gol: 69, kebobolan: 41, prestasi: 0 },
+  { id: 12, nama: 'Kroasia', rank: 7, gol: 36, kebobolan: 29, prestasi: 0 },
+  { id: 13, nama: 'Meksiko', rank: 12, gol: 66, kebobolan: 63, prestasi: 0 },
+  { id: 14, nama: 'Amerika Serikat', rank: 13, gol: 43, kebobolan: 52, prestasi: 0 },
+  { id: 15, nama: 'Denmark', rank: 14, gol: 39, kebobolan: 41, prestasi: 0 },
+]
+=== ./lib/saw.ts ===
+import { Kriteria, Alternatif, NilaiNormalisasi } from '@/types'
+
+// Fungsi untuk memetakan nama kriteria ke field alternatif
+function mapKriteriaToField(namaKriteria: string): keyof Alternatif | null {
+  const lower = namaKriteria.toLowerCase()
+  if (lower.includes('rank') || lower.includes('peringkat')) return 'rank'
+  if (lower.includes('gol')) return 'gol'
+  if (lower.includes('kebobolan') || lower.includes('kemasukan')) return 'kebobolan'
+  if (lower.includes('prestasi') || lower.includes('gelar') || lower.includes('juara')) return 'prestasi'
+  return null
+}
+
+// Fungsi dinamis untuk jumlah kriteria berapa pun
+export function hitungSAWDinamis(kriteria: Kriteria[], alternatif: Alternatif[]): NilaiNormalisasi[] {
+  // Saring kriteria yang dapat dipetakan
+  const stats: { kriteria: Kriteria; field: keyof Alternatif; minVal: number; maxVal: number }[] = []
+  for (const k of kriteria) {
+    const field = mapKriteriaToField(k.nama)
+    if (!field) {
+      console.warn(`Kriteria "${k.nama}" tidak dikenali, akan diabaikan dalam perhitungan.`)
+      continue
+    }
+    const values = alternatif.map(alt => alt[field] as number)
+    const minVal = Math.min(...values)
+    const maxVal = Math.max(...values)
+    stats.push({ kriteria: k, field, minVal, maxVal })
+  }
+
+  if (stats.length === 0) {
+    console.error('Tidak ada kriteria yang valid untuk perhitungan SAW.')
+    return []
+  }
+
+  const hasil: NilaiNormalisasi[] = alternatif.map(alt => {
+    const normalisasi: Record<string, number> = {}
+    let skor = 0
+
+    for (const stat of stats) {
+      const { kriteria, field, minVal, maxVal } = stat
+      const nilai = alt[field] as number
+      let norm = 0
+      if (kriteria.jenis === 'benefit') {
+        norm = maxVal === 0 ? 0 : nilai / maxVal
+      } else { // cost
+        norm = nilai === 0 ? 0 : minVal / nilai
+      }
+      const key = `c${kriteria.id}_norm`
+      normalisasi[key] = norm
+      skor += kriteria.bobot * norm
+    }
+
+    return {
+      alternatifId: alt.id,
+      nama: alt.nama,
+      skor,
+      ...normalisasi
+    } as NilaiNormalisasi
+  })
+
+  return hasil.sort((a, b) => b.skor - a.skor)
+}
+=== ./lib/skema.sql ===
+-- =============================================
+-- 1. Tabel kriteria
+-- =============================================
+CREATE TABLE IF NOT EXISTS kriteria (
+    id SERIAL PRIMARY KEY,
+    nama VARCHAR(100) NOT NULL,
+    bobot DECIMAL(5,2) NOT NULL CHECK (bobot >= 0 AND bobot <= 1),
+    jenis VARCHAR(10) NOT NULL CHECK (jenis IN ('benefit', 'cost')),
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- =============================================
+-- 2. Tabel alternatif (negara)
+-- =============================================
+CREATE TABLE IF NOT EXISTS alternatif (
+    id SERIAL PRIMARY KEY,
+    nama VARCHAR(100) NOT NULL,
+    rank INT NOT NULL,
+    gol INT NOT NULL,
+    kebobolan INT NOT NULL,
+    prestasi INT NOT NULL,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- =============================================
+-- Fungsi untuk update updated_at (buat/replace aman)
+-- =============================================
+CREATE OR REPLACE FUNCTION update_updated_at_column()
+RETURNS TRIGGER AS $$
+BEGIN
+    NEW.updated_at = NOW();
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+-- =============================================
+-- Hapus trigger yang sudah ada (jika ada) sebelum membuat baru
+-- =============================================
+DROP TRIGGER IF EXISTS update_kriteria_updated_at ON kriteria;
+DROP TRIGGER IF EXISTS update_alternatif_updated_at ON alternatif;
+
+-- Buat trigger baru
+CREATE TRIGGER update_kriteria_updated_at
+    BEFORE UPDATE ON kriteria
+    FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+
+CREATE TRIGGER update_alternatif_updated_at
+    BEFORE UPDATE ON alternatif
+    FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+
+-- =============================================
+-- Data awal (seed) – UPSERT dengan ON CONFLICT
+-- =============================================
+INSERT INTO kriteria (id, nama, bobot, jenis) VALUES
+(1, 'Rank (Peringkat FIFA)', 0.30, 'cost'),
+(2, 'Gol (Total Gol di Piala Dunia)', 0.20, 'benefit'),
+(3, 'Kebobolan (Total Gol Kemasukan)', 0.20, 'cost'),
+(4, 'Prestasi (Jumlah Gelar Juara Dunia)', 0.30, 'benefit')
+ON CONFLICT (id) DO UPDATE SET
+    nama = EXCLUDED.nama,
+    bobot = EXCLUDED.bobot,
+    jenis = EXCLUDED.jenis;
+
+INSERT INTO alternatif (id, nama, rank, gol, kebobolan, prestasi) VALUES
+(1, 'Brasil', 1, 229, 105, 5),
+(2, 'Jerman', 11, 226, 125, 4),
+(3, 'Argentina', 2, 144, 93, 3),
+(4, 'Perancis', 3, 136, 85, 2),
+(5, 'Italia', 8, 128, 77, 4),
+(6, 'Spanyol', 10, 108, 74, 1),
+(7, 'Inggris', 4, 104, 68, 1),
+(8, 'Belanda', 6, 96, 66, 0),
+(9, 'Portugal', 9, 61, 41, 0),
+(10, 'Uruguay', 15, 89, 57, 2),
+(11, 'Belgia', 5, 69, 41, 0),
+(12, 'Kroasia', 7, 36, 29, 0),
+(13, 'Meksiko', 12, 66, 63, 0),
+(14, 'Amerika Serikat', 13, 43, 52, 0),
+(15, 'Denmark', 14, 39, 41, 0)
+ON CONFLICT (id) DO UPDATE SET
+    nama = EXCLUDED.nama,
+    rank = EXCLUDED.rank,
+    gol = EXCLUDED.gol,
+    kebobolan = EXCLUDED.kebobolan,
+    prestasi = EXCLUDED.prestasi;
+
+-- =============================================
+-- Reset sequence (opsional, aman dijalankan berulang)
+-- =============================================
+SELECT setval('kriteria_id_seq', COALESCE((SELECT MAX(id) FROM kriteria), 1));
+SELECT setval('alternatif_id_seq', COALESCE((SELECT MAX(id) FROM alternatif), 1));
+=== ./lib/supabaseAdmin.ts ===
+import { createClient } from '@supabase/supabase-js'
+
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
+const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!
+
+if (!supabaseUrl || !supabaseServiceKey) {
+  throw new Error('Missing env variables for Supabase admin')
+}
+
+// Admin client dengan service_role_key (melewati Row Level Security)
+export const supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey, {
+  auth: {
+    autoRefreshToken: false,
+    persistSession: false,
+  },
+})
+=== ./package.json ===
+{
+  "name": "web",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.108.2",
+    "lucide-react": "^1.17.0",
+    "next": "16.2.7",
+    "react": "19.2.4",
+    "react-dom": "19.2.4"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4",
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "eslint": "^9",
+    "eslint-config-next": "16.2.7",
+    "tailwindcss": "^4",
+    "typescript": "^5"
+  }
+}
+
+=== ./public/file.svg ===
+<svg fill="none" viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg"><path d="M14.5 13.5V5.41a1 1 0 0 0-.3-.7L9.8.29A1 1 0 0 0 9.08 0H1.5v13.5A2.5 2.5 0 0 0 4 16h8a2.5 2.5 0 0 0 2.5-2.5m-1.5 0v-7H8v-5H3v12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1M9.5 5V2.12L12.38 5zM5.13 5h-.62v1.25h2.12V5zm-.62 3h7.12v1.25H4.5zm.62 3h-.62v1.25h7.12V11z" clip-rule="evenodd" fill="#666" fill-rule="evenodd"/></svg>
+=== ./public/globe.svg ===
+<svg fill="none" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><g clip-path="url(#a)"><path fill-rule="evenodd" clip-rule="evenodd" d="M10.27 14.1a6.5 6.5 0 0 0 3.67-3.45q-1.24.21-2.7.34-.31 1.83-.97 3.1M8 16A8 8 0 1 0 8 0a8 8 0 0 0 0 16m.48-1.52a7 7 0 0 1-.96 0H7.5a4 4 0 0 1-.84-1.32q-.38-.89-.63-2.08a40 40 0 0 0 3.92 0q-.25 1.2-.63 2.08a4 4 0 0 1-.84 1.31zm2.94-4.76q1.66-.15 2.95-.43a7 7 0 0 0 0-2.58q-1.3-.27-2.95-.43a18 18 0 0 1 0 3.44m-1.27-3.54a17 17 0 0 1 0 3.64 39 39 0 0 1-4.3 0 17 17 0 0 1 0-3.64 39 39 0 0 1 4.3 0m1.1-1.17q1.45.13 2.69.34a6.5 6.5 0 0 0-3.67-3.44q.65 1.26.98 3.1M8.48 1.5l.01.02q.41.37.84 1.31.38.89.63 2.08a40 40 0 0 0-3.92 0q.25-1.2.63-2.08a4 4 0 0 1 .85-1.32 7 7 0 0 1 .96 0m-2.75.4a6.5 6.5 0 0 0-3.67 3.44 29 29 0 0 1 2.7-.34q.31-1.83.97-3.1M4.58 6.28q-1.66.16-2.95.43a7 7 0 0 0 0 2.58q1.3.27 2.95.43a18 18 0 0 1 0-3.44m.17 4.71q-1.45-.12-2.69-.34a6.5 6.5 0 0 0 3.67 3.44q-.65-1.27-.98-3.1" fill="#666"/></g><defs><clipPath id="a"><path fill="#fff" d="M0 0h16v16H0z"/></clipPath></defs></svg>
+=== ./public/next.svg ===
+<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 394 80"><path fill="#000" d="M262 0h68.5v12.7h-27.2v66.6h-13.6V12.7H262V0ZM149 0v12.7H94v20.4h44.3v12.6H94v21h55v12.6H80.5V0h68.7zm34.3 0h-17.8l63.8 79.4h17.9l-32-39.7 32-39.6h-17.9l-23 28.6-23-28.6zm18.3 56.7-9-11-27.1 33.7h17.8l18.3-22.7z"/><path fill="#000" d="M81 79.3 17 0H0v79.3h13.6V17l50.2 62.3H81Zm252.6-.4c-1 0-1.8-.4-2.5-1s-1.1-1.6-1.1-2.6.3-1.8 1-2.5 1.6-1 2.6-1 1.8.3 2.5 1a3.4 3.4 0 0 1 .6 4.3 3.7 3.7 0 0 1-3 1.8zm23.2-33.5h6v23.3c0 2.1-.4 4-1.3 5.5a9.1 9.1 0 0 1-3.8 3.5c-1.6.8-3.5 1.3-5.7 1.3-2 0-3.7-.4-5.3-1s-2.8-1.8-3.7-3.2c-.9-1.3-1.4-3-1.4-5h6c.1.8.3 1.6.7 2.2s1 1.2 1.6 1.5c.7.4 1.5.5 2.4.5 1 0 1.8-.2 2.4-.6a4 4 0 0 0 1.6-1.8c.3-.8.5-1.8.5-3V45.5zm30.9 9.1a4.4 4.4 0 0 0-2-3.3 7.5 7.5 0 0 0-4.3-1.1c-1.3 0-2.4.2-3.3.5-.9.4-1.6 1-2 1.6a3.5 3.5 0 0 0-.3 4c.3.5.7.9 1.3 1.2l1.8 1 2 .5 3.2.8c1.3.3 2.5.7 3.7 1.2a13 13 0 0 1 3.2 1.8 8.1 8.1 0 0 1 3 6.5c0 2-.5 3.7-1.5 5.1a10 10 0 0 1-4.4 3.5c-1.8.8-4.1 1.2-6.8 1.2-2.6 0-4.9-.4-6.8-1.2-2-.8-3.4-2-4.5-3.5a10 10 0 0 1-1.7-5.6h6a5 5 0 0 0 3.5 4.6c1 .4 2.2.6 3.4.6 1.3 0 2.5-.2 3.5-.6 1-.4 1.8-1 2.4-1.7a4 4 0 0 0 .8-2.4c0-.9-.2-1.6-.7-2.2a11 11 0 0 0-2.1-1.4l-3.2-1-3.8-1c-2.8-.7-5-1.7-6.6-3.2a7.2 7.2 0 0 1-2.4-5.7 8 8 0 0 1 1.7-5 10 10 0 0 1 4.3-3.5c2-.8 4-1.2 6.4-1.2 2.3 0 4.4.4 6.2 1.2 1.8.8 3.2 2 4.3 3.4 1 1.4 1.5 3 1.5 5h-5.8z"/></svg>
+=== ./public/vercel.svg ===
+<svg fill="none" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1155 1000"><path d="m577.3 0 577.4 1000H0z" fill="#fff"/></svg>
+=== ./public/window.svg ===
+<svg fill="none" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path fill-rule="evenodd" clip-rule="evenodd" d="M1.5 2.5h13v10a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1zM0 1h16v11.5a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 0 12.5zm3.75 4.5a.75.75 0 1 0 0-1.5.75.75 0 0 0 0 1.5M7 4.75a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0m1.75.75a.75.75 0 1 0 0-1.5.75.75 0 0 0 0 1.5" fill="#666"/></svg>
+=== ./README.md ===
+This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+
+## Getting Started
+
+First, run the development server:
+
+```bash
+npm run dev
+# or
+yarn dev
+# or
+pnpm dev
+# or
+bun dev
+```
+
+Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+
+You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+
+This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+
+## Learn More
+
+To learn more about Next.js, take a look at the following resources:
+
+- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
+- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+
+You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+
+## Deploy on Vercel
+
+The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+
+Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+
+=== ./ringkasan.txt ===
+
+=== ./types/index.ts ===
+export interface Kriteria {
+  id: number
+  nama: string
+  bobot: number
+  jenis: 'benefit' | 'cost'
+}
+
+export interface Alternatif {
+  id: number
+  nama: string
+  rank: number   // C1
+  gol: number    // C2
+  kebobolan: number // C3
+  prestasi: number  // C4
+}
+
+// NilaiNormalisasi memiliki properti dinamis c{id}_norm
+export interface NilaiNormalisasi {
+  alternatifId: number
+  nama: string
+  skor: number
+  [key: string]: number | string // indeks signature untuk nilai normalisasi
+}
